@@ -20,6 +20,20 @@ The tool replicates the logic of the official CS.Money Chrome extension:
 
 Sessions and cookies are persisted to disk so restarts do not require a new login.
 
+## Architecture
+
+Unlike the browser extension — which relies on a logged-in browser session and a
+popup the seller opens, and delegates trade confirmation to CS.Money's backend —
+this tool is fully headless and standalone. It logs in to Steam directly, sends
+trade offers automatically, and confirms them itself via the mobile
+authenticator. It mirrors the extension v5.0.0 API calls, payloads, and the
+`checkActiveOffers` session-reconciliation logic.
+
+For a detailed mapping between the extension's bundled code
+(`CS-Money-Chrome.zip`) and this implementation — the two execution contexts,
+a full endpoint reference, request/response shapes, and the session-encryption
+scheme — see [`docs/extension-mapping.md`](docs/extension-mapping.md).
+
 ## Setup
 
 ### 1. Install dependencies
