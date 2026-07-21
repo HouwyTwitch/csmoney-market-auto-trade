@@ -48,7 +48,7 @@ from . import config
 from .csmoney_client import CsMoneyClient, RateLimitedError, SessionExpiredError
 from .openid_auth import openid_login
 from .session_crypto import encrypt_message
-from .steam_trade import send_steam_trade_offer
+from .steam_trade import get_sent_trade_offers, send_steam_trade_offer
 
 logger = logging.getLogger(__name__)
 
@@ -219,15 +219,19 @@ async def create_trade_for_offer(
         qs = parse_qs(urlparse(token_url).query)
         partner_token = (qs.get("token") or [""])[0]
 
-        # Build asset list from sellOrders
+        # Build asset list from sellOrders. Mirrors the extension's
+        # convertToSteamAssets(): {appid, contextid:"2", amount:1, assetid,
+        # classid:"", instanceid:""}.
         assets = []
         for order in offer.get("sellOrders", []):
             asset = order.get("asset", {})
             assets.append({
                 "appid": order.get("appId", 730),
                 "contextid": "2",
-                "assetid": str(asset.get("id", "")),
                 "amount": 1,
+                "assetid": str(asset.get("id", "")),
+                "classid": "",
+                "instanceid": "",
             })
 
         message = offer.get("message", "")
@@ -325,13 +329,69 @@ async def send_steam_session(client: CsMoneyClient, steam: SteamClient) -> None:
         logger.error("Failed to send Steam session: %s", exc)
 
 
+# ── trade-status reconciliation ───────────────────────────────────────────────
+
+async def reconcile_trade_status(
+    client: CsMoneyClient, steam: SteamClient, offers: list[dict]
+) -> bool:
+    """
+    Mirror the extension's checkActiveOffers status-reconciliation step.
+
+    For SELL offers that already have a Steam trade offer (``steamOfferId``),
+    compare CS.Money's recorded ``tradeOfferStatus`` with Steam's actual
+    ``trade_offer_state`` (from GetTradeOffers).  If any diverge, CS.Money's
+    view is stale, so we re-send the encrypted Steam session and let CS.Money
+    re-sync.  Returns True when a re-sync was performed.
+    """
+    # {steamOfferId: tradeOfferStatus} for already-sent SELL offers
+    csmoney_status = {
+        str(o["steamOfferId"]): o.get("tradeOfferStatus")
+        for o in offers
+        if o.get("steamOfferId") and o.get("type") == "SELL"
+    }
+    if not csmoney_status:
+        return False
+
+    if steam.is_access_token_expired:
+        logger.info("Steam access token expired — refreshing before reconciliation…")
+        await steam.refresh_access_token()
+        _save_steam_session(steam)
+
+    loop = asyncio.get_running_loop()
+    try:
+        steam_status = await loop.run_in_executor(
+            None,
+            functools.partial(
+                get_sent_trade_offers, steam.access_token, config.STEAM_PROXY or ""
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Could not fetch Steam trade offers for reconciliation: %s", exc)
+        return False
+
+    discrepancy = any(
+        offer_id in csmoney_status and csmoney_status[offer_id] != state
+        for offer_id, state in steam_status.items()
+    )
+    if discrepancy:
+        logger.info(
+            "Trade-status discrepancy detected between CS.Money and Steam — re-syncing session."
+        )
+        await send_steam_session(client, steam)
+        return True
+
+    logger.debug("Trade statuses reconciled — no discrepancy.")
+    return False
+
+
 # ── active-offers checker ─────────────────────────────────────────────────────
 
 async def process_active_offers(client: CsMoneyClient, steam: SteamClient) -> None:
     """
     Check active offers and handle:
-      • historyOutdate=true  → send session credentials
+      • historyOutdate=true                          → send session credentials
       • offer.status CREATING (no steamOfferId yet)  → create trade offer
+      • sent SELL offer whose Steam status diverges  → re-sync session
     """
     try:
         data = await client.get_active_offers()
@@ -343,9 +403,11 @@ async def process_active_offers(client: CsMoneyClient, steam: SteamClient) -> No
         )
         logger.debug("Active offers full response: %s", data)
 
+        resynced = False
         if history_outdate:
             logger.info("historyOutdate=true — sending session re-sync.")
             await send_steam_session(client, steam)
+            resynced = True
 
         active_ids = {offer.get("id") for offer in offers}
         # Clean up _completed_offers for offers no longer returned by CS.Money
@@ -382,6 +444,12 @@ async def process_active_offers(client: CsMoneyClient, steam: SteamClient) -> No
                     "Offer id=%s type=%s status=%s steamOfferId=%s",
                     offer_id, offer_type, status, steam_offer_id,
                 )
+
+        # Reconcile already-sent SELL offers against Steam's trade state and
+        # re-sync the session on any discrepancy (extension checkActiveOffers).
+        # Skip if we already re-synced this cycle via historyOutdate.
+        if not resynced:
+            await reconcile_trade_status(client, steam, offers)
 
     except SessionExpiredError:
         raise

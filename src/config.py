@@ -35,7 +35,7 @@ LOG_LEVEL: str = str(_get("log_level", "INFO")).upper()
 
 NOTIFICATIONS_LIMIT = 60
 
-EXTENSION_VERSION = "4.0.0"
+EXTENSION_VERSION = "5.0.0"
 EXTENSION_ID = "mkjknmlmebnimmkonggecjlccealonel"
 
 USER_AGENT = (

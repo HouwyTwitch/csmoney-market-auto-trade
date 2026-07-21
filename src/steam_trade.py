@@ -15,6 +15,39 @@ from . import config
 logger = logging.getLogger(__name__)
 
 _SEND_URL = "https://steamcommunity.com/tradeoffer/new/send"
+_GET_TRADE_OFFERS_URL = "https://api.steampowered.com/IEconService/GetTradeOffers/v1/"
+
+
+def get_sent_trade_offers(access_token: str, proxy: str = "") -> dict[str, int]:
+    """
+    Return a mapping of ``{tradeofferid: trade_offer_state}`` for the account's
+    *sent* trade offers.
+
+    Mirrors the extension's ``steamPowered.getTradeOffers`` call
+    (GetTradeOffers/v1/ with ``get_received_offers=0`` and
+    ``get_sent_offers=1``) used by checkActiveOffers to reconcile CS.Money's
+    view of each trade against Steam's actual state.
+    """
+    s = Session(impersonate="chrome136")
+    if proxy:
+        s.proxies = {"https": proxy, "http": proxy}
+
+    resp = s.get(
+        _GET_TRADE_OFFERS_URL,
+        params={
+            "access_token": access_token,
+            "get_received_offers": "0",
+            "get_sent_offers": "1",
+        },
+        headers={"Accept": "application/json", "User-Agent": config.USER_AGENT},
+    )
+    resp.raise_for_status()
+    sent = (resp.json().get("response") or {}).get("trade_offers_sent") or []
+    return {
+        str(o["tradeofferid"]): o["trade_offer_state"]
+        for o in sent
+        if "tradeofferid" in o and "trade_offer_state" in o
+    }
 
 
 def send_steam_trade_offer(
@@ -52,9 +85,11 @@ def send_steam_trade_offer(
     partner_steam_id = str(partner_steam_id)
     partner_account_id = int(partner_steam_id) & 0xFFFFFFFF  # 32-bit account ID for Referer
 
+    # The extension's sendTradeOffer() hardcodes version=2 regardless of the
+    # number of assets in the offer, so we match it exactly.
     json_tradeoffer = {
         "newversion": True,
-        "version": len(assets) + 1,
+        "version": 2,
         "me": {"assets": assets, "currency": [], "ready": False},
         "them": {"assets": [], "currency": [], "ready": False},
     }

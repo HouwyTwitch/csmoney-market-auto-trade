@@ -14,7 +14,9 @@ The tool replicates the logic of the official CS.Money Chrome extension:
    - Fetches an RSA-6144 public key (`POST /1.0/market/secure/key`) and encrypts the Steam session credentials.
    - Reports the trade offer ID and encrypted session back to CS.Money (`PATCH /4.0/market/offers/tradeoffer`).
    - Confirms the trade offer in Steam via mobile authenticator.
-4. **historyOutdate re-sync** — when CS.Money signals `historyOutdate=true`, sends the encrypted session via `POST /4.0/market/offers/session` so CS.Money can re-sync trade state.
+4. **Session re-sync** — sends the encrypted session via `POST /4.0/market/offers/session` so CS.Money can re-sync trade state, in two cases:
+   - when CS.Money signals `historyOutdate=true`, or
+   - when an already-sent `SELL` offer's `tradeOfferStatus` (as recorded by CS.Money) diverges from Steam's actual `trade_offer_state`. The tool fetches the account's sent trade offers via Steam's `IEconService/GetTradeOffers/v1/` and compares them, mirroring the extension's `checkActiveOffers` reconciliation.
 
 Sessions and cookies are persisted to disk so restarts do not require a new login.
 

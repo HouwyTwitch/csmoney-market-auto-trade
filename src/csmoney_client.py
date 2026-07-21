@@ -129,13 +129,17 @@ class CsMoneyClient:
                     f"CS.Money rate-limited (9999) for activeOfferId={active_offer_id}"
                 )
 
-    async def delete_trade_offer_draft(self, active_offer_id: int) -> None:
-        """DELETE /3.0/market/offers/tradeoffer — cancel the draft on error."""
+    async def delete_trade_offer_draft(self, offer_id: int) -> None:
+        """DELETE /3.0/market/offers/tradeoffer — cancel the draft on error.
+
+        The extension's deleteTradeOfferDraft sends ``{offerId}`` (note: the
+        POST createDraft uses ``activeOfferId`` but the DELETE uses ``offerId``).
+        """
         url = f"{self._base}/3.0/market/offers/tradeoffer"
         await self._delete(
             url,
             _ext_headers({"content-type": "application/json"}),
-            json={"activeOfferId": active_offer_id},
+            json={"offerId": offer_id},
         )
 
     async def report_trade_offer(
